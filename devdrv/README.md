@@ -34,14 +34,21 @@ cmake --build build --config Release
 
 也可以直接运行 `build.bat`。生成的程序是 `build\Release\devdrv.exe`。
 
-用 MinGW-w64 时，在 MSYS2 的 MINGW64 终端里：
+用 MinGW-w64 时，打开开始菜单里的 **MSYS2 MINGW64**。提示符里应出现 `MINGW64`，不要用 MSYS2 MSYS。先安装编译器：
 
 ```sh
-cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+```
+
+`which g++` 应显示 `/mingw64/bin/g++`。然后在 `devdrv` 目录里：
+
+```sh
+rm -rf build
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-生成的程序是 `build/devdrv.exe`。
+生成的程序是 `build/devdrv.exe`。若 `build` 里已经用过别的生成器，先执行 `rm -rf build` 再配置。
 
 ## 运行
 
