@@ -1,6 +1,6 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wpedantic -Iinclude
-CORE := src/classify.cpp src/suggest.cpp src/report.cpp src/demo.cpp src/console.cpp
+CORE := src/classify.cpp src/suggest.cpp src/report.cpp src/demo.cpp src/console.cpp src/catalog.cpp
 
 .PHONY: all test demo clean
 

@@ -1,3 +1,4 @@
+#include "devdrv/catalog.hpp"
 #include "devdrv/classify.hpp"
 #include "devdrv/platform.hpp"
 #include "devdrv/report.hpp"
@@ -257,6 +258,65 @@ int main() {
   CHECK(quiet.find("[未安装]") == std::string::npos);
   CHECK(quiet.find("[已安装]") != std::string::npos);
   CHECK(quiet.find(intel.title) == std::string::npos);
+
+  const Catalog demoCatalog = MakeDemoCatalog();
+  CHECK(demoCatalog.model == "ThinkPad T470s");
+  CHECK(demoCatalog.operatingSystem == "Windows 10 64-bit_2009");
+  CHECK(demoCatalog.packages.size() >= 6);
+  CHECK(demoCatalog.packages[0].action == PackageAction::Update);
+  CHECK(std::string(ActionLabel(demoCatalog.packages[0].action)) == "更新");
+  CHECK(demoCatalog.packages[0].sizeText == "219.4MB");
+  CHECK(demoCatalog.packages[1].action == PackageAction::Installed);
+  CHECK(std::string(ActionLabel(demoCatalog.packages[1].action)) == "已安装");
+  CHECK(demoCatalog.packages[5].typeLabel == "有线网卡");
+
+  ScanResult catalogScan;
+  DeviceRecord volume;
+  volume.name = "系统保留";
+  volume.className = "Volume";
+  volume.hasDriver = true;
+  DeviceRecord ethernet;
+  ethernet.name = "Intel PRO/1000 以太网";
+  ethernet.className = "Net";
+  ethernet.instanceId = "PCI\\ETH";
+  ethernet.problemCode = kProblemFailedInstall;
+  ethernet.hardwareIds = {"PCI\\VEN_8086&DEV_15B8"};
+  DeviceRecord graphics;
+  graphics.name = "Intel HD Graphics";
+  graphics.className = "Display";
+  graphics.instanceId = "PCI\\GPU";
+  graphics.hasDriver = true;
+  graphics.driverVersion = "27.20.100.1";
+  graphics.hardwareIds = {"PCI\\VEN_8086&DEV_5916"};
+  catalogScan.devices = {volume, ethernet, graphics};
+  catalogScan.windowsUpdateQueried = true;
+  UpdateCandidate graphicsUpdate;
+  graphicsUpdate.index = 7;
+  graphicsUpdate.title = "Intel HD Graphics 更新";
+  graphicsUpdate.hardwareId = "PCI\\VEN_8086&DEV_5916";
+  graphicsUpdate.supportUrl = "https://www.intel.com/content/www/us/en/download-center/home.html";
+  catalogScan.updates = {graphicsUpdate};
+  const Catalog built = BuildCatalog(catalogScan);
+  bool sawVolume = false;
+  bool sawEthernet = false;
+  bool sawGraphics = false;
+  for (const DriverPackage& package : built.packages) {
+    if (package.name == volume.name) sawVolume = true;
+    if (package.instanceId == ethernet.instanceId) {
+      sawEthernet = true;
+      CHECK(package.action == PackageAction::Install);
+      CHECK(package.typeLabel == "有线网卡");
+    }
+    if (package.instanceId == graphics.instanceId) {
+      sawGraphics = true;
+      CHECK(package.action == PackageAction::Update);
+      CHECK(package.updateIndex == 7);
+      CHECK(package.version == "27.20.100.1");
+    }
+  }
+  CHECK(!sawVolume);
+  CHECK(sawEthernet);
+  CHECK(sawGraphics);
 
   if (g_failed != 0) {
     std::cerr << g_failed << " 项失败，共 " << g_checks << " 项检查\n";

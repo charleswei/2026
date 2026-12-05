@@ -34,32 +34,31 @@ cmake --build build --config Release
 
 也可以直接运行 `build.bat`。生成的程序是 `build\Release\devdrv.exe`。
 
-用 MinGW-w64 时：
+用 MinGW-w64 时，在 MSYS2 的 MINGW64 终端里：
 
 ```sh
 cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
+生成的程序是 `build/devdrv.exe`。
+
 ## 运行
 
-在 Windows 上：
+双击 `devdrv.exe` 会打开驱动安装窗口：上面是电脑型号和系统版本，下面是驱动列表。已经装好的显示“已安装”，缺驱动或有官方更新的显示蓝色按钮。勾选后可以安装 Windows 更新里的驱动，或打开厂商官网。
 
 ```bat
 devdrv
-devdrv --missing-only
+devdrv --demo
+devdrv --console
+devdrv --console --missing-only
 devdrv --no-online
 devdrv --install
 ```
 
-`--install` 需要管理员权限。它会先列出 Windows 更新匹配到的驱动，输入 `y` 才安装。加上 `--yes` 会安装全部匹配项，不再逐条询问。厂商官网的驱动仍要你自己下载。
+`--demo` 打开同样布局的样例窗口，不读取本机，也不安装。`--console` 在终端里打印文字结果。
 
-```bat
-devdrv --demo
-devdrv --help
-```
-
-`--demo` 使用内置样例，不读取本机，也不安装。
+`--install` 留在终端里，需要管理员权限。它会先列出 Windows 更新匹配到的驱动，输入 `y` 才安装。加上 `--yes` 会安装全部匹配项，不再逐条询问。厂商官网的驱动仍要你自己下载。
 
 退出码：`0` 表示没有缺驱动（或 Windows 更新安装已成功），`1` 表示扫描或安装失败，`2` 表示扫描完成但还有设备没有驱动。
 

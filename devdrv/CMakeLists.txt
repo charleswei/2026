@@ -11,6 +11,7 @@ add_library(devdrv_core
   src/report.cpp
   src/demo.cpp
   src/console.cpp
+  src/catalog.cpp
 )
 target_include_directories(devdrv_core PUBLIC include)
 
@@ -18,10 +19,13 @@ add_executable(devdrv src/main.cpp)
 target_link_libraries(devdrv PRIVATE devdrv_core)
 
 if(WIN32)
-  target_sources(devdrv PRIVATE src/win_device.cpp src/win_update.cpp)
+  target_sources(devdrv PRIVATE src/win_device.cpp src/win_update.cpp src/win_gui.cpp)
   target_include_directories(devdrv PRIVATE src)
   target_compile_definitions(devdrv PRIVATE _WIN32_WINNT=0x0601)
-  target_link_libraries(devdrv PRIVATE setupapi cfgmgr32 ole32 oleaut32 advapi32)
+  target_link_libraries(devdrv PRIVATE setupapi cfgmgr32 ole32 oleaut32 advapi32 user32 gdi32 msimg32 shell32)
+  if(MINGW)
+    target_link_options(devdrv PRIVATE -static-libgcc -static-libstdc++)
+  endif()
 else()
   target_sources(devdrv PRIVATE src/scan_stub.cpp)
 endif()

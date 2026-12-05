@@ -14,6 +14,7 @@ struct ScanOptions {
   bool yes = false;
   bool missingOnly = false;
   bool help = false;
+  bool console = false;
 };
 
 struct ScanResult {

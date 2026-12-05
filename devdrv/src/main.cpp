@@ -1,5 +1,6 @@
 #include "devdrv/classify.hpp"
 #include "devdrv/console.hpp"
+#include "devdrv/gui.hpp"
 #include "devdrv/platform.hpp"
 #include "devdrv/report.hpp"
 #include "devdrv/suggest.hpp"
@@ -30,10 +31,12 @@ const char kHelp[] =
     "devdrv — 读取 Windows 设备管理器，检查驱动程序是否已安装\n"
     "\n"
     "用法：\n"
-    "  devdrv                  扫描本机设备。缺驱动时查询 Windows 更新并给出官网建议\n"
-    "  devdrv --missing-only   只展开未安装驱动的设备，已安装的只显示数量\n"
+    "  devdrv                  Windows 上打开驱动安装窗口；其他系统打印样例\n"
+    "  devdrv --console        在终端里打印结果，不打开窗口\n"
+    "  devdrv --console --missing-only\n"
+    "                         只展开未安装驱动的设备，已安装的只显示数量\n"
     "  devdrv --no-online      不访问 Windows 更新，只根据硬件 ID 建议厂商官网\n"
-    "  devdrv --install        经确认后，安装 Windows 更新里匹配到的官方驱动（需管理员）\n"
+    "  devdrv --install        在终端里确认后安装 Windows 更新匹配到的官方驱动（需管理员）\n"
     "  devdrv --install --yes  不再逐条询问，安装全部匹配的 Windows 更新驱动\n"
     "  devdrv --demo           用内置样例演示，不读取本机，也不安装\n"
     "  devdrv --help           显示这则说明\n"
@@ -64,6 +67,8 @@ devdrv::ScanOptions ParseArgs(int argc, char** argv, std::string& error) {
       options.install = true;
     } else if (arg == "--yes") {
       options.yes = true;
+    } else if (arg == "--console") {
+      options.console = true;
     } else {
       error = "无法识别的参数：" + arg;
       options.help = true;
@@ -126,6 +131,12 @@ int main(int argc, char** argv) {
     devdrv::WriteOut(kHelp);
     return parseError.empty() ? 0 : 1;
   }
+
+#if defined(_WIN32)
+  if (!options.console && !options.install) {
+    return devdrv::RunDriverWindow(options);
+  }
+#endif
 
   std::string fatal;
   const devdrv::ScanResult result = devdrv::ScanMachine(options, fatal);
