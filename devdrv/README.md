@@ -48,7 +48,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-生成的程序是 `build/devdrv.exe`。若 `build` 里已经用过别的生成器，先执行 `rm -rf build` 再配置。
+生成的程序是 `build/devdrv.exe`。它已经把 C++ 运行库静态链接进程序，双击即可运行，不需要旁边再放 `libstdc++-6.dll`。若 `build` 里已经用过别的生成器，先执行 `rm -rf build` 再配置。
 
 ## 运行
 
