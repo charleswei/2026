@@ -84,7 +84,7 @@ def build() -> bytes:
 
 
 def main() -> None:
-    destination = Path(__file__).resolve().parents[1] / "public" / "sample.pdf"
+    destination = Path(__file__).resolve().parents[1] / "samples" / "sample.pdf"
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(build())
     print(destination, destination.stat().st_size)
