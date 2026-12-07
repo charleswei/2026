@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>纸间 — PDF 阅读</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23f7f3eb'/%3E%3Crect x='3.5' y='2' width='9' height='12' fill='none' stroke='%23241c16' stroke-width='1.2'/%3E%3Cpath d='M7 2v12' stroke='%238d3a2b' stroke-width='1.4'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="bar">
+        <div class="brand">
+          <span class="stamp" aria-hidden="true"></span>
+          <div class="brand-text">
+            <h1>纸间</h1>
+            <p id="filename">尚未打开文件</p>
+          </div>
+        </div>
+
+        <div class="pager">
+          <button type="button" id="prev" aria-keyshortcuts="ArrowUp PageUp" disabled>
+            上一页
+          </button>
+          <label class="page-label">
+            <span class="sr">页码</span>
+            <input
+              id="page"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="页码"
+              disabled
+            />
+            <span class="page-total">/ <span id="total">0</span></span>
+          </label>
+          <button type="button" id="next" aria-keyshortcuts="ArrowDown PageDown" disabled>
+            下一页
+          </button>
+        </div>
+
+        <div class="tools">
+          <div class="zoom-wrap">
+            <span class="zoom-label" id="zoom-label">缩放</span>
+            <div class="zoom" role="group" aria-labelledby="zoom-label">
+              <button type="button" data-zoom="0.5" title="缩小到 50%" disabled>50%</button>
+              <button type="button" data-zoom="0.75" title="缩小到 75%" disabled>75%</button>
+              <button type="button" data-zoom="1" title="原始大小" disabled>100%</button>
+              <button type="button" data-zoom="1.5" title="放大到 150%" disabled>150%</button>
+              <button type="button" data-zoom="2" title="放大到 200%" disabled>200%</button>
+            </div>
+          </div>
+          <button type="button" id="sample" class="ghost">示例</button>
+          <button type="button" id="open" class="open">打开</button>
+        </div>
+      </header>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <p id="live" class="sr" aria-live="polite"></p>
+
+      <main id="stage">
+        <div id="empty" class="empty">
+          <div class="empty-card">
+            <p class="eyebrow">本地阅读</p>
+            <h2>打开一份 PDF</h2>
+            <p class="lead">
+              文件只在这台浏览器里解析，不会上传。打开后可以上下翻页，放大到 150% 与 200%，或缩小到 75% 与 50%。
+            </p>
+            <div class="empty-actions">
+              <button type="button" id="empty-open" class="open">打开文件</button>
+              <button type="button" id="empty-sample" class="ghost">阅读示例</button>
+            </div>
+            <p class="keys">↑ ↓ 与 PageUp / PageDown 翻页。滚到页顶或页底后，继续滚动也会翻页。</p>
+          </div>
+        </div>
+        <div id="sheet" class="sheet" hidden>
+          <canvas id="canvas" aria-label="PDF 页面"></canvas>
+        </div>
+      </main>
+    </div>
+
+    <div id="drop" class="drop" hidden>松开以打开 PDF</div>
+    <div id="busy" class="busy" hidden></div>
+    <input id="file" type="file" accept="application/pdf,.pdf" hidden />
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
