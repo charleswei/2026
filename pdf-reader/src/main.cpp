@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -72,6 +74,7 @@ class App {
   void build_ui();
   void open_dialog();
   void open_sample();
+  void close_document();
   bool open_path(const std::string &path);
   void set_page(int page);
   void set_zoom(double zoom);
@@ -104,6 +107,7 @@ class App {
   GtkWidget *status_ = nullptr;
   GtkWidget *open_ = nullptr;
   GtkWidget *sample_ = nullptr;
+  GtkWidget *close_item_ = nullptr;
   std::vector<ZoomButton> zooms_;
 
   PopplerDocument *doc_ = nullptr;
@@ -137,6 +141,19 @@ std::string executable_dir() {
   buffer[length] = '\0';
   return std::filesystem::path(buffer).parent_path().string();
 #endif
+}
+
+std::string today_label() {
+  const std::time_t now = std::time(nullptr);
+  std::tm local{};
+#ifdef _WIN32
+  localtime_s(&local, &now);
+#else
+  localtime_r(&now, &local);
+#endif
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), "日期： %d年%d月%d日", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
+  return buffer;
 }
 
 std::string basename_of(const std::string &path) {
@@ -306,6 +323,7 @@ void App::build_ui() {
   GtkCssProvider *provider = gtk_css_provider_new();
   const char *css = R"CSS(
     window, .desk, .toolbar { background: #f7f3eb; }
+    menubar { background: #fbf8f3; border-bottom: 1px solid #e4d9cc; }
     .toolbar { background: #fbf8f3; padding: 8px 12px; }
     .desk, viewport { background: #d5cbbd; }
     label.title { font-weight: bold; }
@@ -327,6 +345,41 @@ void App::build_ui() {
 
   GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_container_add(GTK_CONTAINER(window_), root);
+
+  GtkAccelGroup *accels = gtk_accel_group_new();
+  gtk_window_add_accel_group(GTK_WINDOW(window_), accels);
+  GtkWidget *menubar = gtk_menu_bar_new();
+  gtk_box_pack_start(GTK_BOX(root), menubar, FALSE, FALSE, 0);
+
+  GtkWidget *file_item = gtk_menu_item_new_with_label("文件");
+  GtkWidget *file_menu = gtk_menu_new();
+  gtk_menu_item_set_submenu(GTK_MENU_ITEM(file_item), file_menu);
+  GtkWidget *open_item = gtk_menu_item_new_with_label("打开");
+  gtk_widget_add_accelerator(open_item, "activate", accels, GDK_KEY_o, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE);
+  g_signal_connect(open_item, "activate", G_CALLBACK(+[](GtkMenuItem *, gpointer data) {
+                     static_cast<App *>(data)->open_dialog();
+                   }),
+                   this);
+  gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), open_item);
+  close_item_ = gtk_menu_item_new_with_label("关闭");
+  gtk_widget_add_accelerator(close_item_, "activate", accels, GDK_KEY_w, GDK_CONTROL_MASK, GTK_ACCEL_VISIBLE);
+  g_signal_connect(close_item_, "activate", G_CALLBACK(+[](GtkMenuItem *, gpointer data) {
+                     static_cast<App *>(data)->close_document();
+                   }),
+                   this);
+  gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), close_item_);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menubar), file_item);
+
+  GtkWidget *about_item = gtk_menu_item_new_with_label("关于");
+  GtkWidget *about_menu = gtk_menu_new();
+  gtk_menu_item_set_submenu(GTK_MENU_ITEM(about_item), about_menu);
+  const std::string date_text = today_label();
+  GtkWidget *author_item = gtk_menu_item_new_with_label("作者： Charles Wei with AI");
+  GtkWidget *date_item = gtk_menu_item_new_with_label(date_text.c_str());
+  gtk_menu_shell_append(GTK_MENU_SHELL(about_menu), author_item);
+  gtk_menu_shell_append(GTK_MENU_SHELL(about_menu), date_item);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menubar), about_item);
+  g_object_unref(accels);
 
   toolbar_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_style_context_add_class(gtk_widget_get_style_context(toolbar_), "toolbar");
@@ -498,6 +551,24 @@ void App::open_dialog() {
   gtk_widget_destroy(dialog);
 }
 
+void App::close_document() {
+  if (!doc_) return;
+  g_object_unref(doc_);
+  doc_ = nullptr;
+  if (surface_) {
+    cairo_surface_destroy(surface_);
+    surface_ = nullptr;
+  }
+  pages_ = 0;
+  page_ = 0;
+  path_.clear();
+  gtk_window_set_title(GTK_WINDOW(window_), "纸间");
+  gtk_stack_set_visible_child_name(GTK_STACK(stack_), "empty");
+  set_status("打开一个 PDF，或先看四页示例。", false);
+  update_controls();
+  schedule_layout();
+}
+
 void App::open_sample() {
   const std::string path = find_sample();
   if (path.empty()) {
@@ -622,6 +693,7 @@ void App::update_controls() {
   gtk_widget_set_sensitive(next_, ready && page_ + 1 < pages_);
   gtk_widget_set_sensitive(entry_, ready);
   for (const ZoomButton &item : zooms_) gtk_widget_set_sensitive(item.widget, ready);
+  if (close_item_) gtk_widget_set_sensitive(close_item_, ready);
   gtk_entry_set_text(GTK_ENTRY(entry_), ready ? std::to_string(page_ + 1).c_str() : "");
   gtk_label_set_text(GTK_LABEL(total_), (std::string("/ ") + std::to_string(pages_)).c_str());
   gtk_label_set_text(GTK_LABEL(filename_), ready ? basename_of(path_).c_str() : "尚未打开文件");
