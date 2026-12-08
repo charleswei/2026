@@ -2,7 +2,7 @@
 // 不链接 GTK、Poppler 或其他第三方库，只使用操作系统自带的窗口接口。
 //
 // Linux:   g++ -std=c++17 -O2 zhijian.cpp -o zhijian -lX11
-// Windows: g++ -std=c++17 -O2 zhijian.cpp -o zhijian.exe -mwindows -luser32 -lgdi32 -lcomdlg32 -lshell32
+// Windows: g++ -std=c++17 -O2 zhijian.cpp -o zhijian.exe -mwindows -static -static-libgcc -static-libstdc++ -luser32 -lgdi32 -lcomdlg32 -lshell32
 
 #include <algorithm>
 #include <cmath>
