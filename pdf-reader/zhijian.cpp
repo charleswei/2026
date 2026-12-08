@@ -2,7 +2,7 @@
 // 不链接 GTK、Poppler 或其他第三方库，只使用操作系统自带的窗口接口。
 //
 // Linux:   g++ -std=c++17 -O2 zhijian.cpp -o zhijian -lX11
-// Windows: g++ -std=c++17 -O2 zhijian.cpp -o zhijian.exe -mwindows -static -static-libgcc -static-libstdc++ -luser32 -lgdi32 -lcomdlg32 -lshell32
+// Windows: g++ -std=c++17 -O2 -finput-charset=UTF-8 -fexec-charset=UTF-8 zhijian.cpp -o zhijian.exe -mwindows -static -static-libgcc -static-libstdc++ -luser32 -lgdi32 -lcomdlg32 -lshell32
 
 #include <algorithm>
 #include <cmath>
@@ -5894,10 +5894,60 @@ uint32_t next_cp(const char*& text) {
   return 0xfffd;
 }
 
+#ifdef _WIN32
+bool gdi_glyph(Canvas& canvas, int x, int baseline, uint32_t cp, int pixel_em, uint32_t color, int& advance) {
+  if (cp < 32 || cp > 0xFFFF || pixel_em < 1) return false;
+  static HDC dc = nullptr;
+  static HFONT font = nullptr;
+  static int cached = -1;
+  if (!dc) dc = CreateCompatibleDC(nullptr);
+  if (!dc) return false;
+  if (cached != pixel_em) {
+    if (font) DeleteObject(font);
+    font = CreateFontW(-pixel_em, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei");
+    cached = pixel_em;
+  }
+  if (!font) return false;
+  HGDIOBJ old = SelectObject(dc, font);
+  MAT2 mat{{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+  GLYPHMETRICS metrics{};
+  DWORD bytes = GetGlyphOutlineW(dc, static_cast<UINT>(cp), GGO_GRAY8_BITMAP, &metrics, 0, nullptr, &mat);
+  bool have = false;
+  if (bytes != GDI_ERROR) {
+    if (bytes > 0 && bytes < 4000000) {
+      std::vector<uint8_t> bits(bytes);
+      if (GetGlyphOutlineW(dc, static_cast<UINT>(cp), GGO_GRAY8_BITMAP, &metrics, bytes, bits.data(), &mat) != GDI_ERROR) {
+        UINT pitch = (metrics.gmBlackBoxX + 3u) & ~3u;
+        int dx = x + static_cast<int>(metrics.gmptGlyphOrigin.x);
+        int dy = baseline - static_cast<int>(metrics.gmptGlyphOrigin.y);
+        for (UINT yy = 0; yy < metrics.gmBlackBoxY; ++yy) {
+          for (UINT xx = 0; xx < metrics.gmBlackBoxX; ++xx) {
+            size_t i = static_cast<size_t>(yy) * pitch + xx;
+            if (i >= bits.size() || bits[i] == 0) continue;
+            canvas.blend(dx + static_cast<int>(xx), dy + static_cast<int>(yy), std::min(255, static_cast<int>(bits[i]) * 255 / 64), color);
+          }
+        }
+      }
+    }
+    advance = std::max(1, static_cast<int>(metrics.gmCellIncX));
+    have = metrics.gmBlackBoxX > 0 || metrics.gmCellIncX > 0;
+  }
+  SelectObject(dc, old);
+  return have;
+}
+#endif
+
 int draw_glyph(Canvas& canvas, int x, int baseline, uint32_t cp, double em_px, uint32_t color) {
   const Glyph* glyph = find_glyph(cp);
   double scale = em_px / static_cast<double>(kEm);
-  if (!glyph) return std::max(1, static_cast<int>(std::lround(em_px * 0.5)));
+  if (!glyph) {
+#ifdef _WIN32
+    int advance = 0;
+    if (gdi_glyph(canvas, x, baseline, cp, std::max(1, static_cast<int>(std::lround(em_px))), color, advance)) return advance;
+#endif
+    return std::max(1, static_cast<int>(std::lround(em_px * (cp > 255 ? 1.0 : 0.5))));
+  }
   if (glyph->w > 0 && glyph->h > 0 && scale > 0) {
     int dw = std::max(1, static_cast<int>(std::lround(glyph->w * scale)));
     int dh = std::max(1, static_cast<int>(std::lround(glyph->h * scale)));
@@ -7489,12 +7539,361 @@ uint32_t glyph_name_cp(const std::string& name) {
   return 0;
 }
 
+void fill_outline(Canvas& canvas, const std::vector<std::pair<double, double>>& px, uint32_t color) {
+  if (px.size() < 3) return;
+  double miny = 1e18, maxy = -1e18;
+  for (const auto& pt : px) {
+    miny = std::min(miny, pt.second);
+    maxy = std::max(maxy, pt.second);
+  }
+  int y0 = std::max(canvas.clipy0, static_cast<int>(std::floor(miny)));
+  int y1 = std::min(canvas.clipy1 - 1, static_cast<int>(std::ceil(maxy)));
+  for (int y = y0; y <= y1; ++y) {
+    std::vector<double> xs;
+    for (size_t i = 0; i < px.size(); ++i) {
+      auto a = px[i];
+      auto b = px[(i + 1) % px.size()];
+      if ((a.second <= y && b.second > y) || (b.second <= y && a.second > y)) {
+        double t = (static_cast<double>(y) + 0.5 - a.second) / (b.second - a.second);
+        xs.push_back(a.first + (b.first - a.first) * t);
+      }
+    }
+    std::sort(xs.begin(), xs.end());
+    for (size_t i = 0; i + 1 < xs.size(); i += 2) {
+      int x0 = std::max(canvas.clipx0, static_cast<int>(std::ceil(xs[i])));
+      int x1 = std::min(canvas.clipx1 - 1, static_cast<int>(std::floor(xs[i + 1])));
+      for (int x = x0; x <= x1; ++x) canvas.put(x, y, color);
+    }
+  }
+}
+
+struct TtfFont {
+  std::vector<uint8_t> data;
+  int units = 1000;
+  int num_glyphs = 0;
+  int loca_format = 0;
+  int n_hmetrics = 0;
+  uint32_t loca = 0, glyf = 0, hmtx = 0, cmap = 0;
+  uint32_t loca_len = 0, glyf_len = 0, hmtx_len = 0, cmap_len = 0;
+  bool ok = false;
+};
+
+int16_t be_s16(const uint8_t* p) { return static_cast<int16_t>(be_int(p, 2)); }
+
+bool ttf_table(const TtfFont& font, uint32_t tag, uint32_t& off, uint32_t& len) {
+  if (font.data.size() < 12) return false;
+  int count = be_int(font.data.data() + 4, 2);
+  if (font.data.size() < 12u + static_cast<unsigned>(count) * 16u) return false;
+  for (int i = 0; i < count; ++i) {
+    const uint8_t* row = font.data.data() + 12 + i * 16;
+    if (be_int(row, 4) == tag) {
+      off = be_int(row + 8, 4);
+      len = be_int(row + 12, 4);
+      return off + len <= font.data.size();
+    }
+  }
+  return false;
+}
+
+bool open_ttf(TtfFont& font) {
+  if (font.data.size() < 12) return false;
+  uint32_t tag = be_int(font.data.data(), 4);
+  if (tag != 0x00010000 && tag != 0x74727565 && tag != 0x4F54544F) return false;
+  uint32_t hoff = 0, hlen = 0, moff = 0, mlen = 0, hoff2 = 0, hlen2 = 0;
+  if (!ttf_table(font, 0x68656164, hoff, hlen) || hlen < 54) return false;
+  if (!ttf_table(font, 0x6D617870, moff, mlen) || mlen < 6) return false;
+  if (!ttf_table(font, 0x6C6F6361, font.loca, font.loca_len)) return false;
+  if (!ttf_table(font, 0x676C7966, font.glyf, font.glyf_len)) return false;
+  if (!ttf_table(font, 0x68686561, hoff2, hlen2) || hlen2 < 36) return false;
+  if (!ttf_table(font, 0x686D7478, font.hmtx, font.hmtx_len)) return false;
+  ttf_table(font, 0x636D6170, font.cmap, font.cmap_len);
+  font.units = be_int(font.data.data() + hoff + 18, 2);
+  if (font.units == 0) font.units = 1000;
+  font.loca_format = be_s16(font.data.data() + hoff + 50);
+  font.num_glyphs = be_int(font.data.data() + moff + 4, 2);
+  font.n_hmetrics = be_int(font.data.data() + hoff2 + 34, 2);
+  font.ok = font.num_glyphs > 0;
+  return font.ok;
+}
+
+uint32_t ttf_loca(const TtfFont& font, int gid) {
+  if (gid < 0 || gid > font.num_glyphs) return 0;
+  if (font.loca_format == 0) {
+    size_t at = font.loca + static_cast<size_t>(gid) * 2;
+    if (at + 2 > font.data.size()) return 0;
+    return be_int(font.data.data() + at, 2) * 2;
+  }
+  size_t at = font.loca + static_cast<size_t>(gid) * 4;
+  if (at + 4 > font.data.size()) return 0;
+  return be_int(font.data.data() + at, 4);
+}
+
+int ttf_advance(const TtfFont& font, int gid) {
+  if (!font.ok || gid <= 0 || font.n_hmetrics <= 0) return 0;
+  int index = std::min(gid, font.n_hmetrics - 1);
+  size_t at = font.hmtx + static_cast<size_t>(index) * 4;
+  if (at + 2 > font.data.size()) return 0;
+  return be_int(font.data.data() + at, 2);
+}
+
+int ttf_cmap(const TtfFont& font, uint32_t cp) {
+  if (!font.ok || font.cmap_len < 4 || cp == 0) return -1;
+  const uint8_t* base = font.data.data() + font.cmap;
+  const uint8_t* end = base + font.cmap_len;
+  int count = be_int(base + 2, 2);
+  int fmt4 = -1, fmt12 = -1;
+  for (int i = 0; i < count; ++i) {
+    const uint8_t* rec = base + 4 + i * 8;
+    if (rec + 8 > end) break;
+    int platform = be_int(rec, 2), encoding = be_int(rec + 2, 2);
+    uint32_t off = be_int(rec + 4, 4);
+    if (font.cmap + off + 2 > font.data.size()) continue;
+    int format = be_int(font.data.data() + font.cmap + off, 2);
+    if (format == 12 && (platform == 3 || platform == 0)) fmt12 = static_cast<int>(off);
+    if (format == 4 && fmt4 < 0 && (platform == 3 || platform == 0) && encoding != 0) fmt4 = static_cast<int>(off);
+    if (format == 4 && fmt4 < 0) fmt4 = static_cast<int>(off);
+  }
+  if (fmt12 >= 0) {
+    const uint8_t* p = font.data.data() + font.cmap + fmt12;
+    if (p + 16 <= font.data.data() + font.data.size()) {
+      int groups = be_int(p + 12, 4);
+      for (int i = 0; i < groups; ++i) {
+        const uint8_t* g = p + 16 + i * 12;
+        if (g + 12 > font.data.data() + font.data.size()) break;
+        uint32_t start = be_int(g, 4), last = be_int(g + 4, 4), glyph = be_int(g + 8, 4);
+        if (cp >= start && cp <= last) return static_cast<int>(glyph + (cp - start));
+      }
+    }
+  }
+  if (fmt4 >= 0 && cp <= 0xFFFF) {
+    const uint8_t* p = font.data.data() + font.cmap + fmt4;
+    if (p + 14 <= font.data.data() + font.data.size()) {
+      int segs = be_int(p + 6, 2) / 2;
+      const uint8_t* ends = p + 14;
+      const uint8_t* starts = ends + segs * 2 + 2;
+      const uint8_t* deltas = starts + segs * 2;
+      const uint8_t* offsets = deltas + segs * 2;
+      if (offsets + segs * 2 <= font.data.data() + font.data.size()) {
+        for (int i = 0; i < segs; ++i) {
+          uint32_t last = be_int(ends + i * 2, 2);
+          uint32_t start = be_int(starts + i * 2, 2);
+          if (cp < start || cp > last) continue;
+          int delta = be_s16(deltas + i * 2);
+          int range = be_int(offsets + i * 2, 2);
+          int gid = 0;
+          if (range == 0) gid = (static_cast<int>(cp) + delta) & 0xFFFF;
+          else {
+            const uint8_t* item = offsets + i * 2 + range + (static_cast<int>(cp) - static_cast<int>(start)) * 2;
+            if (item + 2 <= font.data.data() + font.data.size()) gid = be_int(item, 2);
+            if (gid) gid = (gid + delta) & 0xFFFF;
+          }
+          return gid;
+        }
+      }
+    }
+  }
+  return -1;
+}
+
+struct TtfPoint {
+  double x = 0, y = 0;
+  bool on = false;
+};
+
+bool ttf_contours(const TtfFont& font, int gid, std::vector<std::vector<TtfPoint>>& contours, int depth);
+
+bool ttf_simple(const uint8_t* p, const uint8_t* end, int contours_n, std::vector<std::vector<TtfPoint>>& contours) {
+  if (contours_n <= 0 || contours_n > 256 || p + contours_n * 2 + 2 > end) return false;
+  std::vector<int> ends(static_cast<size_t>(contours_n));
+  for (int i = 0; i < contours_n; ++i) ends[static_cast<size_t>(i)] = be_int(p + i * 2, 2);
+  p += contours_n * 2;
+  int instructions = be_int(p, 2);
+  p += 2;
+  if (instructions < 0 || p + instructions > end) return false;
+  p += instructions;
+  int npts = ends.back() + 1;
+  if (npts <= 0 || npts > 4000) return false;
+  std::vector<uint8_t> flags(static_cast<size_t>(npts));
+  for (int i = 0; i < npts;) {
+    if (p >= end) return false;
+    uint8_t flag = *p++;
+    flags[static_cast<size_t>(i++)] = flag;
+    if (flag & 8) {
+      if (p >= end) return false;
+      int repeat = *p++;
+      for (int r = 0; r < repeat && i < npts; ++r) flags[static_cast<size_t>(i++)] = flag;
+    }
+  }
+  std::vector<int> xs(static_cast<size_t>(npts)), ys(static_cast<size_t>(npts));
+  int x = 0;
+  for (int i = 0; i < npts; ++i) {
+    uint8_t flag = flags[static_cast<size_t>(i)];
+    int dx = 0;
+    if (flag & 2) {
+      if (p >= end) return false;
+      dx = *p++;
+      if ((flag & 16) == 0) dx = -dx;
+    } else if ((flag & 16) == 0) {
+      if (p + 1 >= end) return false;
+      dx = be_s16(p);
+      p += 2;
+    }
+    x += dx;
+    xs[static_cast<size_t>(i)] = x;
+  }
+  int y = 0;
+  for (int i = 0; i < npts; ++i) {
+    uint8_t flag = flags[static_cast<size_t>(i)];
+    int dy = 0;
+    if (flag & 4) {
+      if (p >= end) return false;
+      dy = *p++;
+      if ((flag & 32) == 0) dy = -dy;
+    } else if ((flag & 32) == 0) {
+      if (p + 1 >= end) return false;
+      dy = be_s16(p);
+      p += 2;
+    }
+    y += dy;
+    ys[static_cast<size_t>(i)] = y;
+  }
+  int begin = 0;
+  for (int contour = 0; contour < contours_n; ++contour) {
+    int last = ends[static_cast<size_t>(contour)];
+    if (last < begin || last >= npts) return false;
+    std::vector<TtfPoint> points;
+    for (int i = begin; i <= last; ++i)
+      points.push_back(TtfPoint{static_cast<double>(xs[static_cast<size_t>(i)]), static_cast<double>(ys[static_cast<size_t>(i)]),
+                                (flags[static_cast<size_t>(i)] & 1) != 0});
+    if (points.size() >= 2) contours.push_back(std::move(points));
+    begin = last + 1;
+  }
+  return !contours.empty();
+}
+
+bool ttf_contours(const TtfFont& font, int gid, std::vector<std::vector<TtfPoint>>& contours, int depth) {
+  if (!font.ok || gid <= 0 || gid >= font.num_glyphs || depth > 6) return false;
+  uint32_t start = ttf_loca(font, gid);
+  uint32_t next = ttf_loca(font, gid + 1);
+  if (next < start || font.glyf + next > font.data.size()) return false;
+  if (next == start) return true;
+  const uint8_t* p = font.data.data() + font.glyf + start;
+  const uint8_t* end = font.data.data() + font.glyf + next;
+  if (end - p < 10) return false;
+  int count = be_s16(p);
+  p += 10;
+  if (count >= 0) return ttf_simple(p, end, count, contours);
+  while (p + 4 <= end) {
+    int flags = be_int(p, 2);
+    int component = be_int(p + 2, 2);
+    p += 4;
+    int arg1 = 0, arg2 = 0;
+    if (flags & 1) {
+      if (p + 4 > end) return false;
+      arg1 = be_s16(p);
+      arg2 = be_s16(p + 2);
+      p += 4;
+    } else {
+      if (p + 2 > end) return false;
+      arg1 = static_cast<int8_t>(p[0]);
+      arg2 = static_cast<int8_t>(p[1]);
+      p += 2;
+    }
+    double a = 1, b = 0, c = 0, d = 1;
+    if (flags & 8) {
+      if (p + 2 > end) return false;
+      a = d = be_s16(p) / 16384.0;
+      p += 2;
+    } else if (flags & 64) {
+      if (p + 4 > end) return false;
+      a = be_s16(p) / 16384.0;
+      d = be_s16(p + 2) / 16384.0;
+      p += 4;
+    } else if (flags & 128) {
+      if (p + 8 > end) return false;
+      a = be_s16(p) / 16384.0;
+      b = be_s16(p + 2) / 16384.0;
+      c = be_s16(p + 4) / 16384.0;
+      d = be_s16(p + 6) / 16384.0;
+      p += 8;
+    }
+    if ((flags & 2) == 0) return false;
+    size_t before = contours.size();
+    if (!ttf_contours(font, component, contours, depth + 1)) return false;
+    for (size_t i = before; i < contours.size(); ++i) {
+      for (TtfPoint& pt : contours[i]) {
+        double x = a * pt.x + b * pt.y + arg1;
+        double y = c * pt.x + d * pt.y + arg2;
+        pt.x = x;
+        pt.y = y;
+      }
+    }
+    if ((flags & 32) == 0) break;
+  }
+  return !contours.empty();
+}
+
+void flatten_contour(const std::vector<TtfPoint>& in, std::vector<std::pair<double, double>>& out) {
+  if (in.size() < 2) return;
+  std::vector<TtfPoint> pts = in;
+  if (!pts.front().on) {
+    if (pts.back().on) {
+      pts.insert(pts.begin(), pts.back());
+      pts.pop_back();
+    } else {
+      TtfPoint mid{(pts.front().x + pts.back().x) / 2, (pts.front().y + pts.back().y) / 2, true};
+      pts.insert(pts.begin(), mid);
+    }
+  }
+  auto quad = [&](const TtfPoint& p0, const TtfPoint& p1, const TtfPoint& p2) {
+    for (int i = 1; i <= 8; ++i) {
+      double t = i / 8.0, u = 1 - t;
+      out.push_back({u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x, u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y});
+    }
+  };
+  out.push_back({pts[0].x, pts[0].y});
+  for (size_t i = 1; i < pts.size(); ++i) {
+    if (pts[i].on) {
+      out.push_back({pts[i].x, pts[i].y});
+      continue;
+    }
+    TtfPoint ctrl = pts[i];
+    TtfPoint end = pts[0];
+    if (i + 1 < pts.size()) {
+      if (pts[i + 1].on) {
+        end = pts[++i];
+      } else {
+        end = TtfPoint{(ctrl.x + pts[i + 1].x) / 2, (ctrl.y + pts[i + 1].y) / 2, true};
+      }
+    }
+    TtfPoint start{out.back().first, out.back().second, true};
+    quad(start, ctrl, end);
+  }
+}
+
 struct FontMap {
   bool two = false;
+  bool cid = false;
   bool has_uni = false;
+  bool identity_gid = false;
+  int default_width = 1000;
   uint32_t enc[256]{};
   std::unordered_map<uint32_t, uint32_t> uni;
+  std::unordered_map<uint32_t, int> widths;
+  std::vector<uint16_t> cid_to_gid;
+  TtfFont ttf;
 };
+
+uint32_t cmap_dest(const std::string& dst) {
+  if (dst.size() >= 4) {
+    uint32_t hi = (static_cast<unsigned char>(dst[0]) << 8) | static_cast<unsigned char>(dst[1]);
+    uint32_t lo = (static_cast<unsigned char>(dst[2]) << 8) | static_cast<unsigned char>(dst[3]);
+    if (hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF) return 0x10000u + ((hi - 0xD800) << 10) + (lo - 0xDC00);
+  }
+  if (dst.size() >= 2) return (static_cast<unsigned char>(dst[0]) << 8) | static_cast<unsigned char>(dst[1]);
+  if (dst.size() == 1) return static_cast<unsigned char>(dst[0]);
+  return 0;
+}
 
 uint32_t hex_code(const std::string& bytes) {
   uint32_t value = 0;
@@ -7516,7 +7915,7 @@ void parse_tounicode(const std::string& text, FontMap& font) {
       while (cur.p < cur.e && !cur.word("endbfchar")) {
         std::string src, dst;
         if (!hex_token(src) || !hex_token(dst) || dst.size() < 2) break;
-        font.uni[hex_code(src)] = (static_cast<unsigned char>(dst[0]) << 8) | static_cast<unsigned char>(dst[1]);
+          font.uni[hex_code(src)] = cmap_dest(dst);
         font.has_uni = true;
       }
     } else if (cur.word("beginbfrange")) {
@@ -7533,7 +7932,7 @@ void parse_tounicode(const std::string& text, FontMap& font) {
           while (cur.p < cur.e && *cur.p != ']' && code <= b) {
             std::string dst;
             if (!hex_token(dst) || dst.size() < 2) break;
-            font.uni[code++] = (static_cast<unsigned char>(dst[0]) << 8) | static_cast<unsigned char>(dst[1]);
+            font.uni[code++] = cmap_dest(dst);
             font.has_uni = true;
           }
           cur.skip();
@@ -7541,7 +7940,7 @@ void parse_tounicode(const std::string& text, FontMap& font) {
         } else {
           std::string dst;
           if (!hex_token(dst) || dst.size() < 2) break;
-          uint32_t dest = (static_cast<unsigned char>(dst[0]) << 8) | static_cast<unsigned char>(dst[1]);
+          uint32_t dest = cmap_dest(dst);
           for (uint32_t code = a; code <= b && code - a < 512; ++code) font.uni[code] = dest + (code - a);
           font.has_uni = true;
         }
@@ -7581,6 +7980,69 @@ FontMap load_font(Pdf& pdf, const Obj* font) {
   }
   const Obj* uni = pdf.resolve(dict_get(font, "ToUnicode"));
   if (uni && uni->has_stream) parse_tounicode(std::string(uni->bytes.begin(), uni->bytes.end()), map);
+  const Obj* source = font;
+  const Obj* descendants = pdf.resolve(dict_get(font, "DescendantFonts"));
+  if (descendants && descendants->kind == Obj::kArr && !descendants->arr.empty()) {
+    const Obj* cid = pdf.resolve(&descendants->arr[0]);
+    if (cid) source = cid;
+    map.cid = true;
+    map.identity_gid = true;
+  }
+  if (map.cid) {
+    const Obj* dw = pdf.resolve(dict_get(source, "DW"));
+    if (dw && dw->kind == Obj::kNum) map.default_width = static_cast<int>(dw->num);
+    const Obj* list = pdf.resolve(dict_get(source, "W"));
+    if (list && list->kind == Obj::kArr) {
+      for (size_t i = 0; i < list->arr.size();) {
+        const Obj* start = pdf.resolve(&list->arr[i]);
+        if (!start || start->kind != Obj::kNum || i + 1 >= list->arr.size()) break;
+        int code = static_cast<int>(start->num);
+        const Obj* next = pdf.resolve(&list->arr[i + 1]);
+        if (next && next->kind == Obj::kArr) {
+          for (size_t k = 0; k < next->arr.size(); ++k) {
+            const Obj* width = pdf.resolve(&next->arr[k]);
+            if (width && width->kind == Obj::kNum) map.widths[static_cast<uint32_t>(code + static_cast<int>(k))] = static_cast<int>(width->num);
+          }
+          i += 2;
+        } else if (next && next->kind == Obj::kNum && i + 2 < list->arr.size()) {
+          const Obj* width = pdf.resolve(&list->arr[i + 2]);
+          int last = static_cast<int>(next->num);
+          int value = width && width->kind == Obj::kNum ? static_cast<int>(width->num) : map.default_width;
+          for (int n = code; n <= last && n - code < 65536; ++n) map.widths[static_cast<uint32_t>(n)] = value;
+          i += 3;
+        } else {
+          break;
+        }
+      }
+    }
+    const Obj* gidmap = pdf.resolve(dict_get(source, "CIDToGIDMap"));
+    if (gidmap && gidmap->kind == Obj::kName) map.identity_gid = gidmap->text == "Identity";
+    if (gidmap && gidmap->has_stream) {
+      map.identity_gid = false;
+      map.cid_to_gid.resize(gidmap->bytes.size() / 2);
+      for (size_t i = 0; i + 1 < gidmap->bytes.size(); i += 2)
+        map.cid_to_gid[i / 2] = static_cast<uint16_t>((gidmap->bytes[i] << 8) | gidmap->bytes[i + 1]);
+    }
+  } else {
+    const Obj* first = pdf.resolve(dict_get(source, "FirstChar"));
+    const Obj* widths = pdf.resolve(dict_get(source, "Widths"));
+    if (first && first->kind == Obj::kNum && widths && widths->kind == Obj::kArr) {
+      int code = static_cast<int>(first->num);
+      for (const Obj& item : widths->arr) {
+        const Obj* width = pdf.resolve(&item);
+        if (width && width->kind == Obj::kNum) map.widths[static_cast<uint32_t>(code)] = static_cast<int>(width->num);
+        ++code;
+      }
+    }
+  }
+  const Obj* descriptor = pdf.resolve(dict_get(source, "FontDescriptor"));
+  if (!descriptor) descriptor = pdf.resolve(dict_get(font, "FontDescriptor"));
+  const Obj* file = descriptor ? pdf.resolve(dict_get(descriptor, "FontFile2")) : nullptr;
+  if (!file && descriptor) file = pdf.resolve(dict_get(descriptor, "FontFile3"));
+  if (file && file->has_stream && !file->bytes.empty()) {
+    map.ttf.data = file->bytes;
+    open_ttf(map.ttf);
+  }
   return map;
 }
 
@@ -7697,31 +8159,8 @@ struct Paint {
   void fill_poly(const std::vector<std::pair<double, double>>& pts, uint32_t color) {
     if (pts.size() < 3 || !canvas) return;
     std::vector<std::pair<double, double>> px(pts.size());
-    double miny = 1e18, maxy = -1e18;
-    for (size_t i = 0; i < pts.size(); ++i) {
-      user_px(pts[i].first, pts[i].second, px[i].first, px[i].second);
-      miny = std::min(miny, px[i].second);
-      maxy = std::max(maxy, px[i].second);
-    }
-    int y0 = std::max(canvas->clipy0, static_cast<int>(std::floor(miny)));
-    int y1 = std::min(canvas->clipy1 - 1, static_cast<int>(std::ceil(maxy)));
-    for (int y = y0; y <= y1; ++y) {
-      std::vector<double> xs;
-      for (size_t i = 0; i < px.size(); ++i) {
-        auto a = px[i];
-        auto b = px[(i + 1) % px.size()];
-        if ((a.second <= y && b.second > y) || (b.second <= y && a.second > y)) {
-          double t = (static_cast<double>(y) + 0.5 - a.second) / (b.second - a.second);
-          xs.push_back(a.first + (b.first - a.first) * t);
-        }
-      }
-      std::sort(xs.begin(), xs.end());
-      for (size_t i = 0; i + 1 < xs.size(); i += 2) {
-        int x0 = std::max(canvas->clipx0, static_cast<int>(std::ceil(xs[i])));
-        int x1 = std::min(canvas->clipx1 - 1, static_cast<int>(std::floor(xs[i + 1])));
-        for (int x = x0; x <= x1; ++x) canvas->put(x, y, color);
-      }
-    }
+    for (size_t i = 0; i < pts.size(); ++i) user_px(pts[i].first, pts[i].second, px[i].first, px[i].second);
+    fill_outline(*canvas, px, color);
   }
 
   void paint_path(bool fill_it, bool stroke_it) {
@@ -7786,20 +8225,67 @@ struct Paint {
     return &fonts[font_name];
   }
 
+  bool draw_ttf_glyph(const TtfFont& face, int gid) {
+    std::vector<std::vector<TtfPoint>> contours;
+    if (!ttf_contours(face, gid, contours, 0) || contours.empty() || !canvas) return false;
+    double scale = font_size / static_cast<double>(face.units) * horiz;
+    bool any = false;
+    for (const auto& contour : contours) {
+      std::vector<std::pair<double, double>> flat;
+      flatten_contour(contour, flat);
+      std::vector<std::pair<double, double>> pixels;
+      pixels.reserve(flat.size());
+      for (const auto& pt : flat) {
+        double xs = pt.first * scale;
+        double ys = pt.second * font_size / static_cast<double>(face.units);
+        double tx = tm.a * xs + tm.c * ys + tm.e + rise * tm.c;
+        double ty = tm.b * xs + tm.d * ys + tm.f + rise * tm.d;
+        double ux = ctm.a * tx + ctm.c * ty + ctm.e;
+        double uy = ctm.b * tx + ctm.d * ty + ctm.f;
+        double px, py;
+        user_px(ux, uy, px, py);
+        pixels.push_back({px, py});
+      }
+      if (pixels.size() >= 3) {
+        fill_outline(*canvas, pixels, fill);
+        any = true;
+      }
+    }
+    return any;
+  }
+
   void show_text(const std::string& bytes) {
     FontMap* face = font();
     double pixel_em = std::max(1.0, std::hypot(ctm.a * tm.a + ctm.c * tm.b, ctm.b * tm.a + ctm.d * tm.b) * font_size * zoom);
-    auto draw_cp = [&](uint32_t cp, bool space) {
-      double ux = ctm.a * (tm.e + rise * tm.c) + ctm.c * (tm.f + rise * tm.d) + ctm.e;
-      double uy = ctm.b * (tm.e + rise * tm.c) + ctm.d * (tm.f + rise * tm.d) + ctm.f;
+    auto draw_code = [&](uint32_t code, uint32_t cp, bool space) {
+      double origin_x = ctm.a * (tm.e + rise * tm.c) + ctm.c * (tm.f + rise * tm.d) + ctm.e;
+      double origin_y = ctm.b * (tm.e + rise * tm.c) + ctm.d * (tm.f + rise * tm.d) + ctm.f;
       double px, py;
-      user_px(ux, uy, px, py);
-      int advance = 0;
-      const Glyph* glyph = find_glyph(cp);
-      if (glyph) advance = draw_glyph(*canvas, static_cast<int>(std::lround(px)), static_cast<int>(std::lround(py)), cp, pixel_em, fill);
-      else advance = std::max(1, static_cast<int>(std::lround(pixel_em * 0.5)));
-      double text_adv = advance / std::max(0.01, pixel_em) * font_size;
-      if (glyph) text_adv = glyph->adv * (font_size / static_cast<double>(kEm));
+      user_px(origin_x, origin_y, px, py);
+      int gid = -1;
+      if (face && face->ttf.ok) {
+        if (!face->cid_to_gid.empty()) gid = code < face->cid_to_gid.size() ? face->cid_to_gid[code] : 0;
+        else if (face->identity_gid || face->cid) gid = static_cast<int>(code);
+        else gid = ttf_cmap(face->ttf, cp ? cp : code);
+      }
+      bool drew = gid > 0 && draw_ttf_glyph(face->ttf, gid);
+      const Glyph* bitmap = find_glyph(cp);
+      if (!drew) draw_glyph(*canvas, static_cast<int>(std::lround(px)), static_cast<int>(std::lround(py)), cp, pixel_em, fill);
+      double text_adv = -1;
+      if (face && face->cid) {
+        auto found = face->widths.find(code);
+        int width = found == face->widths.end() ? face->default_width : found->second;
+        text_adv = width / 1000.0 * font_size;
+      } else if (face) {
+        auto found = face->widths.find(code);
+        if (found != face->widths.end()) text_adv = found->second / 1000.0 * font_size;
+      }
+      if (text_adv < 0 && gid > 0 && face && face->ttf.ok) {
+        int raw = ttf_advance(face->ttf, gid);
+        if (raw > 0) text_adv = raw / static_cast<double>(face->ttf.units) * font_size;
+      }
+      if (text_adv < 0 && bitmap) text_adv = bitmap->adv * (font_size / static_cast<double>(kEm));
+      if (text_adv < 0) text_adv = font_size * (cp > 255 ? 1.0 : 0.5);
       text_adv = (text_adv + char_sp + (space ? word_sp : 0)) * horiz;
       shift_mat(tm, text_adv, 0);
     };
@@ -7809,20 +8295,27 @@ struct Paint {
         uint32_t cp = code;
         if (face->has_uni) {
           auto it = face->uni.find(code);
-          if (it == face->uni.end()) continue;
-          cp = it->second;
+          if (it != face->uni.end()) cp = it->second;
         }
-        draw_cp(cp, false);
+#ifdef _WIN32
+        else if (code >= 0x8140) {
+          char gbk[2] = {static_cast<char>(code >> 8), static_cast<char>(code & 255)};
+          wchar_t wide = 0;
+          if (MultiByteToWideChar(936, MB_ERR_INVALID_CHARS, gbk, 2, &wide, 1) == 1) cp = static_cast<uint32_t>(wide);
+        }
+#endif
+        draw_code(code, cp, false);
       }
       return;
     }
     for (unsigned char ch : bytes) {
+      uint32_t code = ch;
       uint32_t cp = face ? face->enc[ch] : ch;
       if (face && face->has_uni) {
         auto it = face->uni.find(ch);
         if (it != face->uni.end()) cp = it->second;
       }
-      draw_cp(cp ? cp : ch, ch == ' ');
+      draw_code(code, cp ? cp : ch, ch == ' ');
     }
   }
 

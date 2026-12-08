@@ -10,11 +10,11 @@ Windows（在 MINGW64 窗口里）：
 
 ```bash
 cd pdf-reader
-g++ -std=c++17 -O2 zhijian.cpp -o zhijian.exe -mwindows -static -static-libgcc -static-libstdc++ -luser32 -lgdi32 -lcomdlg32 -lshell32
+g++ -std=c++17 -O2 -finput-charset=UTF-8 -fexec-charset=UTF-8 zhijian.cpp -o zhijian.exe -mwindows -static -static-libgcc -static-libstdc++ -luser32 -lgdi32 -lcomdlg32 -lshell32
 ./zhijian.exe
 ```
 
-`-static` 会把 `libgcc_s_seh-1.dll` 和 `libstdc++-6.dll` 打进 exe，拷到别的目录也能运行。
+`-static` 会把 `libgcc_s_seh-1.dll` 和 `libstdc++-6.dll` 打进 exe，拷到别的目录也能运行。页面里的汉字按 PDF 内嵌字体绘制；这份 PDF 没有内嵌汉字时，Windows 会用系统里的微软雅黑。
 
 Linux：
 
