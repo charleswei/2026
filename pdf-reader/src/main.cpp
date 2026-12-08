@@ -12,8 +12,19 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
-#include <unistd.h>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -114,15 +125,22 @@ class App {
 };
 
 std::string executable_dir() {
+#ifdef _WIN32
+  wchar_t buffer[32768];
+  const DWORD length = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0])));
+  if (length == 0 || length >= sizeof(buffer) / sizeof(buffer[0])) return ".";
+  return std::filesystem::path(buffer).parent_path().u8string();
+#else
   char buffer[4096];
   const ssize_t length = ::readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
   if (length < 0) return ".";
   buffer[length] = '\0';
   return std::filesystem::path(buffer).parent_path().string();
+#endif
 }
 
 std::string basename_of(const std::string &path) {
-  const auto slash = path.find_last_of('/');
+  const auto slash = path.find_last_of("/\\");
   if (slash == std::string::npos) return path;
   return path.substr(slash + 1);
 }
