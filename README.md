@@ -2,22 +2,29 @@
 
 ## 纸间
 
-本地 PDF 阅读器，用 C++、GTK 3 和 Poppler 写成，在 `pdf-reader`。
+本地 PDF 阅读器，整个程序在 `pdf-reader/zhijian.cpp` 这一个文件里。
 
-打开后可以上下翻页，并把页面缩放到 50%、75%、100%、150%、200%。文件只在这台电脑上解析。
+打开后可以上下翻页，并把页面缩放到 50%、75%、100%、150% 和 200%。菜单里有「文件 / 打开、关闭」和「关于」。文件只在这台电脑上解析，不需要 GTK、Poppler、CMake 或其他第三方库。
 
-依赖：`g++`、`cmake`、`pkg-config`、`libgtk-3-dev`、`libpoppler-glib-dev`。
+Windows（在 MINGW64 窗口里）：
 
 ```bash
 cd pdf-reader
-cmake -S . -B build -DCMAKE_CXX_COMPILER=g++
-cmake --build build
-./build/zhijian
+g++ -std=c++17 -O2 zhijian.cpp -o zhijian.exe -mwindows -luser32 -lgdi32 -lcomdlg32 -lshell32
+./zhijian.exe
 ```
 
-也可以直接打开一个文件，或先看示例：
+Linux：
 
 ```bash
-./build/zhijian ~/文档/某份.pdf
-./build/zhijian --sample
+cd pdf-reader
+g++ -std=c++17 -O2 zhijian.cpp -o zhijian -lX11
+./zhijian
+```
+
+也可以直接打开一个文件，或先看内置的四页示例：
+
+```bash
+./zhijian.exe 某份.pdf
+./zhijian.exe --sample
 ```
